@@ -26,7 +26,8 @@
     "node": ">=22.14"
   },
   "files": [
-    "dist"
+    "dist/nodes",
+    "dist/credentials"
   ],
   "scripts": {
     "build": "n8n-node build",
@@ -34,7 +35,9 @@
     "lint": "n8n-node lint",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "prepublishOnly": "npm run lint && npm run typecheck && npm test && npm run build"
+    "prepublishOnly": "npm run lint && npm run typecheck && npm test && npm run build",
+    "test:e2e": "node e2e/run.mjs",
+    "e2e:start": "node e2e/start.mjs"
   },
   "n8n": {
     "n8nNodesApiVersion": 1,

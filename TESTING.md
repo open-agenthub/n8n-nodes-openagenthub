@@ -29,3 +29,15 @@ OAH_N8N_CORE_PATH=/tmp/oah-auth-proof/node_modules/n8n-core node scripts/test-cr
 ```
 
 Valid metadata, HTTP 401, login HTML, redirect and stalled response all passed. The stall ended at 10000 ms and the redirect target received no request. This tests the real n8n HTTP helper; it does not inspect the user’s n8n deployment or prove its network configuration.
+
+## Browser E2E verification (2026-12-16)
+
+The packed 0.3.1 community plugin was installed into an isolated n8n 2.16.1 instance and tested in the integrated Chromium browser against a controlled loopback HTTP API. All 11 E2E groups passed, including repository search/multiselect and resulting create payload, all 15 current v3 operations, legacy v1/v2 execution, the Legacy JWT polling trigger, denied authentication, Git 403/404 guidance and deletion opt-in. The 48 unit tests, typecheck, lint (one existing operation-count warning), build and production audit (zero findings) also passed. The real credential HTTP-helper checks passed, including the 10001 ms stalled-response deadline and a redirect target receiving no request.
+
+The Git picker worked with a connected synthetic OAuth provider; the previously reported failure on the user's own backend was not reproduced against that backend. No live token was supplied. The public AgentHub URL was unreachable from this pod; the internal service answered an unauthenticated probe with HTTP 401. Neither probe proves live OAuth catalog functionality. Stored Git PAT access and connected OAuth repository browsing are separate features.
+
+The new [E2E runbook](e2e/README.md) contains exact installation and execution commands, supported environment variables, coverage and limitations. CI and npm publication workflows now run the real-helper and packed-plugin browser checks before release. Local generated evidence is under `artifacts/e2e/` and is ignored by Git.
+
+The isolated test host dependency audit reported 185 findings (6 low, 76 moderate, 72 high, 31 critical) at this check. These are n8n's pinned test-runtime dependencies, not runtime dependencies shipped by this plugin. The plugin's production audit remains zero. No blanket dependency overrides or production n8n upgrades were applied to hide the host findings.
+
+The archive check also found that `n8n-node build` copied PNG/SVG files from the nested test runtime and previous screenshot artifacts into `dist`. The package now explicitly includes only `dist/nodes` and `dist/credentials`; the packed-plugin E2E rejects any unexpected distributable path and verifies that all declared node/credential entrypoints and icons exist. The final dry-run archive contains 31 files (about 38 KB compressed). This prevents test-host assets or browser evidence from leaking into npm releases.
