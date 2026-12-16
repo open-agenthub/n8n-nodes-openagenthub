@@ -4,7 +4,7 @@ This suite installs the **packed community plugin** into a new n8n user folder a
 
 ## Run
 
-Use Node 24 (also used in CI):
+Use Node 24 (also used in CI). The workflows pin Ubuntu 24.04 because Playwright 1.58.2 does not support Ubuntu 26.04, which `ubuntu-latest` can now select:
 
 ```sh
 npm ci --ignore-scripts

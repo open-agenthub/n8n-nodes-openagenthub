@@ -10,7 +10,7 @@ concurrency:
 jobs:
   publish:
     if: github.repository == 'open-agenthub/n8n-nodes-openagenthub' && !github.event.release.prerelease
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: npm
     permissions:
