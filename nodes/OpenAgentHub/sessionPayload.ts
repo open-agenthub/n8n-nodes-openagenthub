@@ -1,4 +1,4 @@
-import { NodeOperationError } from "n8n-workflow";
+import { NodeOperationError } from "./workflowRuntime";
 import type { IDataObject, IExecuteFunctions } from "n8n-workflow";
 
 export function buildSessionPayload(
@@ -66,7 +66,22 @@ export function buildSessionPayload(
       "Select individual Git credential IDs; wildcard access requires the All option",
     );
   const reposValue = get("repos", {}) as { repo?: unknown[] };
-  const connected = ids("connectedRepos").map((value) => {
+  const modern = context.getNode().typeVersion >= 4;
+  if (
+    modern &&
+    !["manual", "connected"].includes(text("repositorySource", "manual"))
+  )
+    throw invalid("Choose a supported repository source");
+  if (
+    modern &&
+    !["inline", "library", "both", "none"].includes(text("mcpSource", "inline"))
+  )
+    throw invalid("Choose a supported MCP configuration source");
+  const connected = (
+    modern && text("repositorySource", "manual") !== "connected"
+      ? []
+      : ids("connectedRepos")
+  ).map((value) => {
     try {
       return JSON.parse(value) as unknown;
     } catch {
@@ -128,8 +143,12 @@ export function buildSessionPayload(
   const personalMcp = get("manualMcpServers", {}) as {
     server?: Array<{ id?: unknown }>;
   };
-  const mcpServerIds =
-    context.getNode().typeVersion < 3 && text("creationAuthentication", "personal") === "user"
+  const mcpServerIds = modern
+    ? ["library", "both"].includes(text("mcpSource", "inline"))
+      ? ids("mcpServerIds")
+      : []
+    : context.getNode().typeVersion < 3 &&
+        text("creationAuthentication", "personal") === "user"
       ? ids("mcpServerIds")
       : [
           ...new Set(
@@ -166,7 +185,9 @@ export function buildSessionPayload(
     systemPrompt: text("systemPrompt") || null,
     image: containerText("image") || null,
     runAsRoot: container.runAsRoot === true,
-    autoApprove: container.autoApprove === true,
+    autoApprove: modern
+      ? get("autoApprove", false) === true
+      : container.autoApprove === true,
     cpu: containerText("cpu", "500m"),
     memory: containerText("memory", "1Gi"),
     autoDeleteAfterSeconds: null,
@@ -183,8 +204,25 @@ export function buildSessionPayload(
       throw invalid("Unsupported OpenClaw API key source");
     payload.openClawApiKeySource = source;
   }
-  const mcp =
-    get("customMcpEnabled", false) === true ? text("mcpConfigJson") : "";
+  let mcp = (
+    modern
+      ? ["inline", "both"].includes(text("mcpSource", "inline"))
+      : get("customMcpEnabled", false) === true
+  )
+    ? text("mcpConfigJson")
+    : "";
+  if (modern && ["inline", "both"].includes(text("mcpSource", "inline"))) {
+    const value = get("mcpConfigJson", "");
+    if (value !== null && typeof value === "object") {
+      if (Array.isArray(value))
+        throw invalid("Custom MCP configuration must be a JSON object");
+      try {
+        mcp = JSON.stringify(value);
+      } catch {
+        throw invalid("Custom MCP configuration must be a JSON object");
+      }
+    } else if (value === null) mcp = "";
+  }
   if (mcp) {
     let parsed: unknown;
     try {
@@ -194,7 +232,36 @@ export function buildSessionPayload(
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
       throw invalid("Custom MCP configuration must be a JSON object");
-    payload.mcpConfigJson = mcp;
+    if (modern) {
+      let config = parsed as Record<string, unknown>;
+      if (
+        !("mcpServers" in config) &&
+        Object.keys(config).length &&
+        Object.values(config).every(
+          (v) =>
+            v &&
+            typeof v === "object" &&
+            !Array.isArray(v) &&
+            ("command" in v || "url" in v),
+        )
+      )
+        config = { mcpServers: config };
+      if (!("mcpServers" in config)) {
+        if (Object.keys(config).length === 0) config = { mcpServers: {} };
+        else
+          throw invalid(
+            "Paste an mcpServers object or a map of server definitions with command or url",
+          );
+      }
+      if (
+        "mcpServers" in config &&
+        (!config.mcpServers ||
+          typeof config.mcpServers !== "object" ||
+          Array.isArray(config.mcpServers))
+      )
+        throw invalid("mcpServers must be a JSON object");
+      payload.mcpConfigJson = JSON.stringify(config);
+    } else payload.mcpConfigJson = mcp;
   }
   if (get("autoDeleteEnabled", false) === true) {
     const unit = text("autoDeleteUnit", "hours");

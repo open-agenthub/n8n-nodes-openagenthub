@@ -9,7 +9,15 @@ const { chromium, expect, selectors } = await import(
 );
 selectors.setTestIdAttribute("data-test-id");
 const instance = await startRuntime();
-const artifacts = resolve(root, "artifacts/e2e");
+const runtimeVersion = JSON.parse(
+  await readFile(resolve(runtime, "node_modules/n8n/package.json"), "utf8"),
+).version;
+const installation = process.env.N8N_E2E_UPGRADE_FROM ? "upgrade" : "fresh";
+const artifacts = resolve(
+  root,
+  "artifacts/e2e",
+  runtimeVersion + "-" + installation,
+);
 await rm(artifacts, { recursive: true, force: true });
 await mkdir(artifacts, { recursive: true });
 const results = [];
@@ -117,7 +125,10 @@ try {
       };
     return api("/rest/workflows", {
       name,
-      nodes,
+      nodes: nodes.map((node, index) => ({
+        ...node,
+        position: [260 * index, 0],
+      })),
       connections,
       settings: { executionOrder: "v1" },
     });
@@ -480,6 +491,127 @@ try {
     },
   );
   await check(
+    "v4 browser: pasted MCP JSON, Auto Approve and manual repositories",
+    async () => {
+      const w = await createWorkflow("AgentHub v4 native form", [
+        start,
+        node(
+          "Native v4",
+          {
+            ...createParameters,
+            repositorySource: "manual",
+            mcpSource: "inline",
+          },
+          4,
+        ),
+      ]);
+      await page.goto(origin + "/workflow/" + w.id);
+      await testId("canvas-node").filter({ hasText: "Native v4" }).dblclick();
+      await expect(testId("parameter-input-repositoryProviders")).toHaveCount(
+        0,
+      );
+      await expect(testId("fixed-collection-manualMcpServers")).toHaveCount(0);
+      const approval = testId("parameter-input-autoApprove");
+      await approval
+        .locator('.el-switch, button[role="switch"], button[role="checkbox"]')
+        .first()
+        .click();
+      const mcp = testId("parameter-input-mcpConfigJson");
+      await mcp
+        .locator('.cm-content[contenteditable="true"]')
+        .fill(
+          '{"mcpServers":{"docs":{"type":"http","url":"https://mcp.example/mcp"}}}',
+        );
+      await testId("parameter-input-title").locator("input").click();
+      const before = instance.fixture.calls.length;
+      await waitExecution(await executeStep());
+      const call = instance.fixture.calls
+        .slice(before)
+        .find((c) => c.method === "POST" && c.path === "/api/remote/sessions");
+      assert.equal(call.body.autoApprove, true);
+      assert.deepEqual(JSON.parse(call.body.mcpConfigJson), {
+        mcpServers: { docs: { type: "http", url: "https://mcp.example/mcp" } },
+      });
+      assert.deepEqual(call.body.mcpServerIds, []);
+      await page.screenshot({
+        path: resolve(artifacts, "v4-native-form.png"),
+        fullPage: true,
+      });
+    },
+  );
+  await check(
+    "v4 browser workflow: Git diagnosis, message pages and all delivery modes",
+    async () => {
+      const before = instance.fixture.calls.length;
+      const w = await createWorkflow("AgentHub v4 messages", [
+        start,
+        node("Check Git", { operation: "gitAccess" }, 4),
+        node(
+          "Get Last",
+          {
+            operation: "messages",
+            sessionId: "fixture-session",
+            messageLimit: 1,
+            messageCursor: "",
+          },
+          4,
+        ),
+        node(
+          "Get Older",
+          {
+            operation: "messages",
+            sessionId: "fixture-session",
+            messageLimit: 1,
+            messageCursor: '={{$node["Get Last"].json.nextCursor}}',
+          },
+          4,
+        ),
+        ...["queued", "immediate", "interrupt"].map((mode) =>
+          node(
+            mode,
+            {
+              operation: "sendMessage",
+              sessionId: "fixture-session",
+              message: "Fixture delivery",
+              deliveryMode: mode,
+            },
+            4,
+          ),
+        ),
+      ]);
+      await page.goto(origin + "/workflow/" + w.id);
+      const response = page.waitForResponse(
+        (r) => r.url().endsWith("/run") && r.request().method() === "POST",
+      );
+      await testId("execute-workflow-button").click();
+      await waitExecution((await (await response).json()).data.executionId);
+      const calls = instance.fixture.calls.slice(before);
+      const pages = calls.filter(
+        (c) => c.method === "GET" && c.path.endsWith("/messages"),
+      );
+      assert.deepEqual(
+        pages.map((c) => c.query),
+        [{ limit: "1" }, { limit: "1", cursor: "older-page" }],
+      );
+      assert.deepEqual(
+        calls
+          .filter((c) => c.method === "POST" && c.path.endsWith("/messages"))
+          .map((c) => c.body),
+        [
+          { body: "Fixture delivery", priority: false, interrupt: false },
+          { body: "Fixture delivery", priority: true, interrupt: false },
+          { body: "Fixture delivery", priority: true, interrupt: true },
+        ],
+      );
+      await testId("canvas-node").filter({ hasText: "Get Last" }).dblclick();
+      await expect(testId("output-panel")).toContainText("latest-message");
+      await page.screenshot({
+        path: resolve(artifacts, "v4-messages.png"),
+        fullPage: true,
+      });
+    },
+  );
+  await check(
     "browser workflow: legacy node versions 1 and 2 still execute",
     async () => {
       for (const version of [1, 2]) {
@@ -573,11 +705,17 @@ try {
     resolve(artifacts, "results.json"),
     JSON.stringify(
       {
-        n8n: "2.16.1",
+        n8n: JSON.parse(
+          await readFile(
+            resolve(runtime, "node_modules/n8n/package.json"),
+            "utf8",
+          ),
+        ).version,
         plugin: JSON.parse(
           await readFile(resolve(root, "package.json"), "utf8"),
         ).version,
         backend: "controlled HTTP fixture; no live backend verification",
+        installation,
         passed: results,
         requests: instance.fixture.calls,
       },
@@ -592,7 +730,7 @@ try {
   await writeFile(
     resolve(artifacts, "failure.json"),
     JSON.stringify(
-      { passed: results, requests: instance.fixture.calls },
+      { installation, passed: results, requests: instance.fixture.calls },
       null,
       2,
     ),

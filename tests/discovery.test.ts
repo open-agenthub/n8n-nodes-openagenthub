@@ -261,7 +261,7 @@ test("real n8n display rules show native create controls in v2, retain v1 JSON, 
   assert.deepEqual(credentials(2, { ...params, operation: "conversation" }), [
     "openAgentHubEeApi",
   ]);
-  assert.equal(versioned.description.defaultVersion, 3);
+  assert.equal(versioned.description.defaultVersion, 4);
   for (const version of [1, 2]) {
     const description = versioned.getNodeType(version).description;
     const names = description.credentials!.map((credential) => credential.name);

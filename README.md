@@ -20,7 +20,7 @@ npm run dev
 
 Create an OpenAgentHub personal API token in your instance and store it in the **OpenAgentHub Personal API** n8n credential. Use your instance's base URL, without `/api/remote`. Remote operations use the `/api/remote` endpoints and require an `oah_…` token.
 
-**Node version 3 (default) uses only the AgentHub personal API token. No OIDC token is needed.** Select your saved **OpenAgentHub Personal API** credential. Existing version 1/2 workflows retain their previous authentication behavior. The JWT credential and trigger are legacy compatibility features, not the recommended login.
+**Node version 4 (default) and version 3 use only the AgentHub personal API token. No OIDC token is needed.** Select your saved **OpenAgentHub Personal API** credential. Existing version 1/2/3 workflows retain their previous authentication behavior. The JWT credential and trigger are legacy compatibility features, not the recommended login.
 
 The connection test checks scoped credential metadata instead of enumerating sessions. It returns an error after 10 seconds if the server does not respond. The URL must be reachable from the n8n server/container; redirects and login HTML are rejected.
 
@@ -28,18 +28,18 @@ HTTPS is required. **Allow HTTP for Local Development** permits unencrypted HTTP
 
 ## Operations
 
-| Capability in node version 3 | Authentication |
-|---|---|
-| Create, list, get, stop, resume, delete sessions | AgentHub API token |
-| Send messages, read paginated transcript | AgentHub API token |
-| Update session, switch provider account | AgentHub API token (requires current backend remote routes) |
-| List, create and revoke session shares | AgentHub API token + Enterprise license |
+| Capability in node version 4                               | Authentication                                              |
+| ---------------------------------------------------------- | ----------------------------------------------------------- |
+| Create, list, get, stop, resume, delete sessions           | AgentHub API token                                          |
+| Send messages, read last messages and paginated transcript | AgentHub API token                                          |
+| Update session, switch provider account                    | AgentHub API token (requires current backend remote routes) |
+| List, create and revoke session shares                     | AgentHub API token + Enterprise license                     |
 
-Structured conversation reading and incoming-message polling are not implemented in node version 3. The legacy JWT trigger remains for existing workflows.
+Get Last Messages reads the personal-token `/api/remote/sessions/{id}/messages` endpoint. It returns `{messages,nextCursor}` with newest messages first; `nextCursor` retrieves **older** history, not future messages. This is AgentHub inbox history, not an assistant conversation transcript. Structured conversation reading and a PAT polling trigger are not implemented. The legacy JWT trigger remains for existing workflows.
 
-Create Session uses native n8n fields: name, harness, login account, execution mode, prompt, Git credential access, repositories, project, MCP servers, tool permissions, container resources and expiration. Login accounts and stored GitHub/GitLab credentials load from AgentHub with either authentication method. Connected OAuth repositories can also be browsed with an unrestricted personal token when AgentHub provides `/api/remote/git/providers` and `/api/remote/git/projects`. Older AgentHub servers must be updated for this picker. Restricted personal tokens cannot browse OAuth connections. Version 3 accepts manual project and MCP IDs; dynamic personal-token project/MCP pickers are not implemented in this plugin version. Git credential access can include all accounts (including future ones), selected accounts, or none. Custom MCP JSON is optional and hidden until enabled.
+Create Session uses native n8n fields: name, harness, login account, execution mode, prompt, Git credential access, repositories, project, MCP servers, tool permissions, container resources and expiration. Login accounts and stored GitHub/GitLab credentials load from AgentHub with either authentication method. Connected OAuth repositories can also be browsed with an unrestricted personal token when AgentHub provides `/api/remote/git/providers` and `/api/remote/git/projects`. Older AgentHub servers must be updated for this picker. Restricted personal tokens cannot browse OAuth connections. Version 4 loads project and saved MCP-server names through the remote catalogs. For MCP, **Paste JSON** is the default: paste a full `{"mcpServers":{...}}` configuration or a server-name map; no server IDs are needed. JSON expressions may also return an object. Alternatively select saved AgentHub servers, combine both sources, or choose None. The JSON is stored in the workflow; use expressions for sensitive values. Git credential access can include all accounts (including future ones), selected accounts, or none. Version 3 retains its previous manual-ID and optional-JSON controls for compatibility.
 
-Creation explicitly defaults `autoApprove` and `runAsRoot` to false; enabling either is an intentional workflow setting. Update Session retains its JSON input. Deletion requires its own confirmation option.
+Version 4 exposes **Auto Approve** directly beside the tool permissions. It defaults to false. `runAsRoot` remains an advanced container setting and defaults to false; enabling either is intentional. Update Session retains its JSON input. Deletion requires its own confirmation option.
 
 Version 0.2.0 introduces node version 2. Existing workflows retain node version 1 and its Session Settings JSON. Add a new OpenAgentHub node or select the latest node version to use the native creation dialog. The icons use the GitHub avatar artwork explicitly supplied by the AgentHub maintainer.
 
@@ -47,7 +47,28 @@ Version 0.3.0 introduces API-token-only node version 3. Add a new node or change
 
 Version 0.2.1 fixed n8n credential lookup for option menus and execution. In the creation dialog both credential selectors are optional in n8n’s form; fill the one selected under **AgentHub Authentication**. You can reuse existing saved credentials.
 
-To browse GitLab or GitHub repositories, select **Connected Git Accounts**, optionally enter **Repository Search**, then load **Connected Repositories**. Stored Git personal access tokens and connected OAuth accounts are separate lists; **Git Credential Access** controls the tokens placed inside a session, while the connected repository selection supplies its OAuth provider.
+In version 4 choose **Repository Source → Browse Connected Git Accounts**, select **Connected Git Accounts**, optionally enter **Repository Search**, then load **Connected Repositories**. Stored Git personal access tokens and connected OAuth accounts are separate lists; **Git Credential Access** controls the tokens placed inside a session, while the connected repository selection supplies its OAuth provider.
+
+## Version 0.4 / node version 4
+
+Add a new OpenAgentHub node or explicitly select node version **4** to use the new form. Existing saved v1/v2/v3 nodes keep their original behavior. Updating the npm package alone does not rewrite saved workflows.
+
+- **MCP Configuration (JSON)** is directly visible by default. Example:
+
+  ```json
+  {
+    "mcpServers": {
+      "docs": { "type": "http", "url": "https://mcp.example.com/mcp" }
+    }
+  }
+  ```
+
+- **Auto Approve** is a visible session-creation setting, disabled by default.
+- **Get Last Messages** supports a limit of 1–100 and an optional cursor for older pages.
+- **Send Message → Delivery** offers Queue for Next Turn, Send Immediately, and Interrupt and Send Immediately. Immediate delivery requests priority push; the backend may fall back to the inbox when the target agent is unavailable. The interrupt option explicitly requests stopping the current turn.
+- **Check Git Access** reports safe connection/permission details without a session ID. If options fail, execute this operation with the same credential. A restricted token cannot browse OAuth accounts; use an unrestricted token or **Manual Clone URLs** with stored Git credentials. Stored Git PATs and OAuth connections remain separate.
+
+A fresh installation no longer auto-installs an unrelated `n8n-workflow` major. Runtime classes come from the running n8n host, avoiding private peer/Zod conflicts that can be misreported as “Class could not be found”. Fresh installs and upgrades from 0.3.2 are tested using real npm installs on n8n 2.16.1 and 2.50.22.
 
 ## Typical workflow
 

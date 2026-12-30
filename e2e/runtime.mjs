@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import {
-  mkdtemp,
-  writeFile,
-  mkdir,
-  rename,
-  symlink,
-  readFile,
-} from "node:fs/promises";
+import { mkdtemp, writeFile, mkdir, readFile } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
@@ -46,20 +39,35 @@ export async function startRuntime() {
     "dist/credentials/openagenthub.png",
   ])
     assert.ok(paths.has(path), `Missing distributable file: ${path}`);
-  execFileSync("tar", ["-xzf", resolve(home, packed.filename), "-C", home]);
-  const modules = resolve(home, ".n8n/nodes/node_modules");
-  await mkdir(modules, { recursive: true });
+  const installDir = resolve(home, ".n8n/nodes");
+  await mkdir(installDir, { recursive: true });
   await mkdir(resolve(home, ".n8n/custom"), { recursive: true });
-  await rename(
-    resolve(home, "package"),
-    resolve(modules, "n8n-nodes-openagenthub"),
+  await writeFile(
+    resolve(installDir, "package.json"),
+    JSON.stringify({ name: "oah-n8n-test-install", private: true }),
+    { mode: 0o600 },
   );
-  // Peer dependency must be the same runtime copy used by n8n (VersionedNodeType identity).
-  await symlink(
-    resolve(runtime, "node_modules/n8n-workflow"),
-    resolve(modules, "n8n-workflow"),
-    "dir",
-  );
+  const args = [
+    "install",
+    "--prefix",
+    installDir,
+    "--bin-links=false",
+    "--install-strategy=shallow",
+    "--ignore-scripts=true",
+    "--package-lock=false",
+    "--audit=false",
+    "--fund=false",
+  ];
+  if (process.env.N8N_E2E_UPGRADE_FROM)
+    execFileSync(
+      "npm",
+      [...args, "n8n-nodes-openagenthub@" + process.env.N8N_E2E_UPGRADE_FROM],
+      { cwd: home, stdio: "pipe" },
+    );
+  execFileSync("npm", [...args, resolve(home, packed.filename)], {
+    cwd: home,
+    stdio: "pipe",
+  });
   const fixture = await startFixture();
   const port = process.env.N8N_E2E_PORT || "3000";
   const child = spawn(

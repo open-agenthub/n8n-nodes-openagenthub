@@ -152,6 +152,18 @@ export async function startFixture() {
       }
       if (url.pathname === session + "/transcript" && req.method === "GET")
         return send({ text: "Fixture transcript", offset: 0, nextOffset: 18 });
+      if (url.pathname === session + "/messages" && req.method === "GET")
+        return send({
+          messages: [
+            {
+              id: url.searchParams.get("cursor")
+                ? "older-message"
+                : "latest-message",
+              body: "Fixture inbox message",
+            },
+          ],
+          nextCursor: url.searchParams.get("cursor") ? null : "older-page",
+        });
       if (url.pathname === session + "/messages" && req.method === "POST")
         return send({ id: "message-2", body: body.body });
       if (url.pathname === session + "/shares" && req.method === "GET")

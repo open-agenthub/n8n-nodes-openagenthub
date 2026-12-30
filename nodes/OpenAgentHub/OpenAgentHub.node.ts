@@ -2,7 +2,7 @@ import {
   NodeOperationError,
   NodeConnectionTypes,
   VersionedNodeType,
-} from "n8n-workflow";
+} from "./workflowRuntime";
 import type {
   IDataObject,
   IExecuteFunctions,
@@ -20,7 +20,8 @@ import {
 
 import { sessionFields } from "./sessionFields";
 import { buildSessionPayload } from "./sessionPayload";
-import { loadOptions } from "./discovery";
+import { loadOptions, checkGitAccess } from "./discovery";
+import { version4Properties } from "./v4Fields";
 
 const remoteOperations = [
   "create",
@@ -32,9 +33,18 @@ const remoteOperations = [
   "sendMessage",
   "transcript",
 ];
-const tokenOperations = [...remoteOperations, "update", "switchCredential", "shares", "shareUser", "shareLink", "revokeUser", "revokeLink"];
+const tokenOperations = [
+  ...remoteOperations,
+  "update",
+  "switchCredential",
+  "shares",
+  "shareUser",
+  "shareLink",
+  "revokeUser",
+  "revokeLink",
+];
 class OpenAgentHubVersion implements INodeType {
-  constructor(version: 1 | 2 | 3) {
+  constructor(version: 1 | 2 | 3 | 4) {
     this.description = {
       ...this.description,
       version,
@@ -56,16 +66,67 @@ class OpenAgentHubVersion implements INodeType {
             ]
           : this.description.credentials,
     };
-    if (version === 3) {
-      this.description.credentials = [{ name: "openAgentHubApi", required: true, testedBy: "testApiCredential" }];
-      this.description.properties = this.description.properties.filter((property) => !["creationAuthentication", "creationCredentialsNotice"].includes(property.name));
-      this.description.properties = this.description.properties.filter((property) => !property.displayOptions?.show?.creationAuthentication?.includes("user")).map((property) => {
-        const copy = structuredClone(property);
-        if (copy.displayOptions?.show?.creationAuthentication) delete copy.displayOptions.show.creationAuthentication;
-        return copy;
-      });
-      const operation = this.description.properties.find((property) => property.name === "operation")!;
-      operation.options = operation.options?.filter((option) => "value" in option && tokenOperations.includes(String(option.value)));
+    if (version >= 3) {
+      this.description.credentials = [
+        {
+          name: "openAgentHubApi",
+          required: true,
+          testedBy: "testApiCredential",
+        },
+      ];
+      this.description.properties = this.description.properties.filter(
+        (property) =>
+          !["creationAuthentication", "creationCredentialsNotice"].includes(
+            property.name,
+          ),
+      );
+      this.description.properties = this.description.properties
+        .filter(
+          (property) =>
+            !property.displayOptions?.show?.creationAuthentication?.includes(
+              "user",
+            ),
+        )
+        .map((property) => {
+          const copy = structuredClone(property);
+          if (copy.displayOptions?.show?.creationAuthentication)
+            delete copy.displayOptions.show.creationAuthentication;
+          return copy;
+        });
+      const operation = this.description.properties.find(
+        (property) => property.name === "operation",
+      )!;
+      operation.options = operation.options?.filter(
+        (option) =>
+          "value" in option &&
+          [
+            ...tokenOperations,
+            ...(version >= 4 ? ["messages", "gitAccess"] : []),
+          ].includes(String(option.value)),
+      );
+    }
+    if (version === 4) {
+      this.description.properties = version4Properties(
+        this.description.properties,
+      );
+      const op = this.description.properties.find(
+        (p) => p.name === "operation",
+      )!;
+      op.options = [
+        ...(op.options ?? []),
+        {
+          name: "Check Git Access",
+          value: "gitAccess",
+          action: "Check git access",
+        },
+      ];
+      const messages = op.options.find(
+        (o) => "value" in o && o.value === "messages",
+      );
+      if (messages && "value" in messages) {
+        messages.name = "Get Last Messages";
+        messages.action = "Get last messages";
+      }
     }
   }
   methods = { credentialTest: { testApiCredential }, loadOptions };
@@ -77,7 +138,7 @@ class OpenAgentHubVersion implements INodeType {
     name: "openAgentHub",
     group: ["transform"],
     version: 2,
-    defaultVersion: 3,
+    defaultVersion: 4,
     description: "Manage agent sessions, messages and Enterprise sharing",
     defaults: { name: "OpenAgentHub" },
     inputs: [NodeConnectionTypes.Main],
@@ -405,26 +466,40 @@ class OpenAgentHubVersion implements INodeType {
     for (let i = 0; i < this.getInputData().length; i++) {
       try {
         const op = this.getNodeParameter("operation", i) as string;
+        const modern = this.getNode().typeVersion >= 4;
+        if (op === "gitAccess" && modern) {
+          output.push({
+            json: await checkGitAccess(this),
+            pairedItem: { item: i },
+          });
+          continue;
+        }
         const nativeCreate = op === "create" && this.getNode().typeVersion >= 2;
         const tokenOnly = this.getNode().typeVersion >= 3;
-        const authentication = nativeCreate && !tokenOnly
-          ? this.getNodeParameter("creationAuthentication", i, "personal")
-          : "personal";
+        const authentication =
+          nativeCreate && !tokenOnly
+            ? this.getNodeParameter("creationAuthentication", i, "personal")
+            : "personal";
         if (authentication !== "personal" && authentication !== "user")
           throw new NodeOperationError(
             this.getNode(),
             "Choose a supported AgentHub authentication method",
           );
-        const credential =
-          tokenOnly
-            ? "openAgentHubApi"
-            : nativeCreate && authentication === "user"
+        const credential = tokenOnly
+          ? "openAgentHubApi"
+          : nativeCreate && authentication === "user"
             ? "openAgentHubEeApi"
             : remoteOperations.includes(op)
               ? "openAgentHubApi"
               : "openAgentHubEeApi";
-        if (tokenOnly && !tokenOperations.includes(op))
-          throw new NodeOperationError(this.getNode(), "This operation requires a personal-token backend endpoint that is not available yet.");
+        if (
+          tokenOnly &&
+          ![...tokenOperations, ...(modern ? ["messages"] : [])].includes(op)
+        )
+          throw new NodeOperationError(
+            this.getNode(),
+            "This operation requires a personal-token backend endpoint that is not available yet.",
+          );
         const prefix =
           credential === "openAgentHubApi"
             ? "/api/remote/sessions"
@@ -463,6 +538,22 @@ class OpenAgentHubVersion implements INodeType {
             method = "POST";
             path += "/messages";
             body = { body: messageBody(this.getNodeParameter("message", i)) };
+            if (modern) {
+              const delivery = this.getNodeParameter(
+                "deliveryMode",
+                i,
+                "queued",
+              );
+              if (
+                !["queued", "immediate", "interrupt"].includes(String(delivery))
+              )
+                throw new NodeOperationError(
+                  this.getNode(),
+                  "Choose a supported message delivery mode",
+                );
+              body.priority = delivery !== "queued";
+              body.interrupt = delivery === "interrupt";
+            }
             break;
           case "transcript":
           case "conversation": {
@@ -486,6 +577,23 @@ class OpenAgentHubVersion implements INodeType {
           }
           case "messages":
             path += "/messages";
+            if (modern) {
+              const limit = Number(
+                this.getNodeParameter("messageLimit", i, 20),
+              );
+              const cursor = this.getNodeParameter("messageCursor", i, "");
+              if (
+                !Number.isSafeInteger(limit) ||
+                limit < 1 ||
+                limit > 100 ||
+                typeof cursor !== "string"
+              )
+                throw new NodeOperationError(
+                  this.getNode(),
+                  "Use a message limit between 1 and 100 and a string cursor",
+                );
+              qs = { limit, ...(cursor ? { cursor } : {}) };
+            }
             break;
           case "switchCredential":
             method = "PATCH";
@@ -499,7 +607,9 @@ class OpenAgentHubVersion implements INodeType {
           case "shareLink":
           case "revokeUser":
           case "revokeLink":
-            path = tokenOnly ? `/api/remote/sessions/${id}/shares` : `/api/ee/sessions/${id}/shares`;
+            path = tokenOnly
+              ? `/api/remote/sessions/${id}/shares`
+              : `/api/ee/sessions/${id}/shares`;
             if (op === "shareUser") {
               method = "POST";
               path += "/users";
@@ -546,6 +656,21 @@ class OpenAgentHubVersion implements INodeType {
             );
         }
         const result = await request(this, credential, method, path, body, qs);
+        if (
+          modern &&
+          op === "messages" &&
+          (!result ||
+            typeof result !== "object" ||
+            !Array.isArray((result as IDataObject).messages) ||
+            !(
+              (result as IDataObject).nextCursor === null ||
+              typeof (result as IDataObject).nextCursor === "string"
+            ))
+        )
+          throw new NodeOperationError(
+            this.getNode(),
+            "Invalid message page response; update AgentHub to a version providing the remote messages endpoint",
+          );
         const rows = Array.isArray(result)
           ? result
           : [
@@ -579,20 +704,30 @@ class OpenAgentHubVersion implements INodeType {
 }
 
 export class OpenAgentHub extends VersionedNodeType {
+  methods = { credentialTest: { testApiCredential } };
   constructor() {
     const versions = {
       1: new OpenAgentHubVersion(1),
       2: new OpenAgentHubVersion(2),
       3: new OpenAgentHubVersion(3),
+      4: new OpenAgentHubVersion(4),
     };
-    const description = versions[3].description;
+    const description = versions[4].description;
     super(versions, {
       displayName: description.displayName,
       name: description.name,
       group: description.group,
       description: description.description,
       icon: description.icon,
-      defaultVersion: 3,
+      defaultVersion: 4,
+    });
+    // Older installations can retain a separate n8n-workflow peer copy.
+    // Keep credential tests discoverable even when the host instanceof check differs.
+    Object.assign(this.description, {
+      credentials: [
+        { name: "openAgentHubApi", testedBy: "testApiCredential" },
+        { name: "openAgentHubEeApi", testedBy: "testApiCredential" },
+      ],
     });
   }
 }

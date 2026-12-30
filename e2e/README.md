@@ -1,6 +1,6 @@
 # Real n8n browser E2E
 
-This suite installs the **packed community plugin** into a new n8n user folder and drives the real editor and execution engine with Chromium. A strict loopback HTTP fixture stands in for AgentHub. No production credential is used. It checks the package archive, not a TypeScript mock or a custom-extension-only installation.
+This suite installs the **packed community plugin** into a new n8n user folder and drives the real editor and execution engine with Chromium. A strict loopback HTTP fixture stands in for AgentHub. No production credential is used. It checks an actual npm installation of the package archive, not a TypeScript mock or a custom-extension-only installation.
 
 ## Run
 
@@ -19,7 +19,7 @@ A successful run exits zero. Any assertion or browser/runtime startup failure ex
 
 `artifacts/e2e/results.json` records passed groups and fixture requests (no Authorization headers). Screenshots show synthetic data. On failure, `failure.png` and the printed private runtime-log path aid diagnosis. Browser traces and videos are intentionally disabled. Never run this fixture suite with a production token.
 
-The runtime has its own lockfile so n8n's host dependencies do not enter the plugin's published dependency graph. Its Zod override keeps n8n's schema classes in one copy; otherwise n8n can fail on startup while masking a schema error as a missing module. The LangGraph checkpoint override retains compatibility with this n8n version. Neither override is shipped in the plugin.
+Each compatibility runtime has its own lockfile so n8n's host dependencies do not enter the plugin's published dependency graph. The n8n 2.16.1 runtime's Zod override keeps n8n's schema classes in one copy; otherwise n8n can fail on startup while masking a schema error as a missing module. The LangGraph checkpoint override retains compatibility with this n8n version. Neither override is shipped in the plugin.
 
 ## Visible session browser
 
@@ -54,3 +54,17 @@ n8n adds a `Custom API Call` menu action itself; that action opens n8n's HTTP Re
 These are **real-browser / real-n8n tests against a controlled API fixture**. They do not prove a deployed AgentHub's OAuth connections, token scope, licence, Kubernetes lifecycle or public network reachability. Existing unit tests cover polling deduplication/state isolation. The browser trigger check proves one manual poll, not a long-running schedule.
 
 The pinned n8n 2.16.1 host is a disposable compatibility-test environment, not a production deployment recommendation. Its isolated dependency audit has upstream findings; it is not included in the plugin's production audit or distributable. Update the host and lockfile as a separately tested change.
+
+## Version 0.4 installation and runtime matrix
+
+The default test now runs an actual `npm install` of the archive using n8n's shallow-install flags. It no longer unpacks the archive manually or injects a peer symlink. `n8n-workflow` is an optional host peer: a fresh plugin installation must not pull a different runtime major into the community-node folder. Runtime class values are resolved from n8n's entry module so that old private peer copies cannot override the host's classes/Zod version.
+
+Install both locked test hosts, then run all four cases:
+
+```sh
+npm ci --prefix e2e/modern --ignore-scripts --legacy-peer-deps
+npm rebuild --prefix e2e/modern sqlite3
+npm run test:e2e:matrix
+```
+
+The matrix tests n8n 2.16.1 and 2.50.22, each as a fresh npm installation and an upgrade from published plugin 0.3.2. Each case runs 13 browser/API groups, including the new v4 MCP JSON form, visible Auto Approve setting, Git access diagnosis, latest/older message pages and queued/immediate/interrupt delivery flags. Results and synthetic screenshots are stored separately under `artifacts/e2e/<n8n-version>-<fresh|upgrade>/`.
