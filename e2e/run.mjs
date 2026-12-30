@@ -141,10 +141,16 @@ try {
   const testId = (id) => page.getByTestId(id);
   await testId("canvas-node").filter({ hasText: "OpenAgentHub" }).dblclick();
   const select = async (field, label) => {
-    await testId("parameter-input-" + field)
-      .locator(".el-select")
-      .click();
-    await page.getByRole("option", { name: label, exact: true }).click();
+    const input = testId("parameter-input-" + field).locator(".el-select");
+    const option = page.getByRole("option", { name: label, exact: true });
+    // A dependent field can remount while its options load, closing an already
+    // opened dropdown. Reopen it until the expected option is actually visible.
+    // Missing/failed API options still fail this bounded assertion.
+    await expect(async () => {
+      if (!(await option.isVisible())) await input.click();
+      await expect(option).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 12000, intervals: [200, 500, 1000] });
+    await option.click();
     if (["repositoryProviders", "connectedRepos", "gitPatIds"].includes(field))
       await page.keyboard.press("Escape");
   };
@@ -735,6 +741,8 @@ try {
       2,
     ),
   );
+  if (page)
+    await writeFile(resolve(artifacts, "failure-page.txt"), await page.locator("body").innerText()).catch(() => {});
   if (page)
     await page
       .screenshot({ path: resolve(artifacts, "failure.png"), fullPage: true })
