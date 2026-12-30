@@ -328,7 +328,7 @@ test("credential tests reject unsafe URLs before networking and redact transport
 
 test("default v3 requires only an AgentHub API token and hides OIDC controls", () => {
   const node = new OpenAgentHub();
-  assert.equal(node.description.defaultVersion, 3);
+  assert.equal(node.description.defaultVersion, 4);
   const description = node.getNodeType(3).description;
   assert.deepEqual(description.credentials?.map((c) => [c.name, c.required]), [["openAgentHubApi", true]]);
   assert.ok(!description.properties.some((p) => p.name === "creationAuthentication"));

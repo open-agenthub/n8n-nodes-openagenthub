@@ -1,8 +1,9 @@
-import { NodeOperationError } from "n8n-workflow";
+import { NodeOperationError } from "./workflowRuntime";
 import type {
   IDataObject,
   ILoadOptionsFunctions,
   INodePropertyOptions,
+  IExecuteFunctions,
 } from "n8n-workflow";
 import { request } from "./transport";
 
@@ -21,7 +22,11 @@ function parameter(
 }
 
 export function creationCredential(context: ILoadOptionsFunctions): string {
-  if (typeof context.getNode === "function" && context.getNode().typeVersion >= 3) return "openAgentHubApi";
+  if (
+    typeof context.getNode === "function" &&
+    context.getNode().typeVersion >= 3
+  )
+    return "openAgentHubApi";
   const authentication = parameter(
     context,
     "creationAuthentication",
@@ -55,8 +60,19 @@ async function userCatalog(
   context: ILoadOptionsFunctions,
   path: string,
 ): Promise<IDataObject[]> {
-  if (creationCredential(context) !== "openAgentHubEeApi") return [];
-  return rows(await request(context, "openAgentHubEeApi", "GET", path));
+  const credential = creationCredential(context);
+  if (
+    credential === "openAgentHubApi" &&
+    (typeof context.getNode === "function"
+      ? context.getNode().typeVersion
+      : 2) < 4
+  )
+    return [];
+  const route =
+    credential === "openAgentHubApi"
+      ? path.replace("/api/", "/api/remote/")
+      : path;
+  return rows(await request(context, credential, "GET", route));
 }
 
 async function gitCatalog(
@@ -238,6 +254,7 @@ export const loadOptions = {
       throw new Error(
         "Choose connected Git accounts before loading repositories",
       );
+    if (selected.length === 0) return [];
     const connected = await gitCatalog(this, "providers");
     const allowed = new Set(
       connected
@@ -270,3 +287,46 @@ export const loadOptions = {
     return sort(options);
   },
 };
+
+export async function checkGitAccess(
+  context: IExecuteFunctions,
+): Promise<IDataObject> {
+  try {
+    const providers = rows(
+      await request(
+        context,
+        "openAgentHubApi",
+        "GET",
+        "/api/remote/git/providers",
+      ),
+    );
+    return {
+      accessible: true,
+      connectedAccounts: providers
+        .filter((p) => p.connected === true)
+        .map((p) => ({
+          id: text(p.id),
+          name: text(p.displayName),
+          needsSignIn: p.needsSignIn === true,
+        })),
+      message:
+        "Connected Git OAuth catalog is available. Stored Git PATs and OAuth connections are separate.",
+    };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Git catalog request failed";
+    const status = /HTTP (\d{3})/.exec(message)?.[1];
+    return {
+      accessible: false,
+      ...(status ? { httpStatus: Number(status) } : {}),
+      message:
+        status === "403"
+          ? "Restricted tokens cannot browse OAuth repositories. Use an unrestricted AgentHub API token or Manual Clone URLs with stored Git credentials."
+          : status === "404"
+            ? "Update AgentHub: the remote Git catalog endpoint is missing."
+            : status === "401"
+              ? "Authentication rejected. Check the selected AgentHub API credential."
+              : "Git catalog request failed. Check the selected credential and the n8n server connection to AgentHub.",
+    };
+  }
+}

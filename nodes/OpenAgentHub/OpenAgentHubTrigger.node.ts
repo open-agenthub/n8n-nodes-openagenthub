@@ -2,7 +2,7 @@ import {
   NodeConnectionTypes,
   NodeOperationError,
   OperationalError,
-} from "n8n-workflow";
+} from "./workflowRuntime";
 import type {
   IDataObject,
   INodeExecutionData,

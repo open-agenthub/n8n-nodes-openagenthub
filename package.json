@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-openagenthub",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "n8n community nodes for OpenAgentHub sessions and agent messaging",
   "license": "MIT",
   "author": {
@@ -37,7 +37,8 @@
     "test": "tsx --test tests/*.test.ts",
     "prepublishOnly": "npm run lint && npm run typecheck && npm test && npm run build",
     "test:e2e": "node e2e/run.mjs",
-    "e2e:start": "node e2e/start.mjs"
+    "e2e:start": "node e2e/start.mjs",
+    "test:e2e:matrix": "node e2e/matrix.mjs"
   },
   "n8n": {
     "n8nNodesApiVersion": 1,
@@ -70,5 +71,10 @@
     "form-data": "4.0.6",
     "lodash": "4.18.1",
     "qs": "6.16.0"
+  },
+  "peerDependenciesMeta": {
+    "n8n-workflow": {
+      "optional": true
+    }
   }
 }

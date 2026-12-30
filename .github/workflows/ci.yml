@@ -29,6 +29,10 @@ jobs:
         run: npm ci --prefix e2e --ignore-scripts --legacy-peer-deps
       - name: Build SQLite runtime binding
         run: npm rebuild --prefix e2e sqlite3
+      - name: Install current n8n compatibility runtime
+        run: npm ci --prefix e2e/modern --ignore-scripts --legacy-peer-deps
+      - name: Build current SQLite runtime binding
+        run: npm rebuild --prefix e2e/modern sqlite3
       - name: Install Chromium
         run: e2e/node_modules/.bin/playwright install --with-deps chromium
       - name: Test real n8n credential HTTP helper
@@ -36,7 +40,7 @@ jobs:
         env:
           OAH_N8N_CORE_PATH: ${{ github.workspace }}/e2e/node_modules/n8n-core
       - name: Test packed plugin in real n8n and Chromium
-        run: npm run test:e2e
+        run: npm run test:e2e:matrix
       - run: npm pack --dry-run --ignore-scripts
       - name: Retain synthetic browser evidence
         if: always()
